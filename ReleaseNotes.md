@@ -2,6 +2,13 @@
 
 Handwritten changelog and release notes for each version of The Collective. See the full list of changes in [`CHANGELOG.md`](CHANGELOG.md).
 
+## 1.5.0
+
+- **Pin the popover:** Click the pin button or drag the title bar to detach the popover into a window you can move anywhere, including a second screen. While pinned, it stays open, appears in the Dock and ⌘Tab, and remembers its position across relaunches. Click the pin again to snap it back under the menu bar icon, or press ⌘W to close it.
+- Made the popover slightly wider to fit the pin button.
+- The popover's menus and scroll bars now update between light and dark immediately when you change the color scheme in Settings › Appearance.
+- Fixed command lines in Setup and Settings occasionally rendering upside down after an update. Command lines are no longer selectable—use the Copy button next to each one instead.
+
 ## 1.4.0
 
 - **Google Antigravity** is now supported (both the `agy` CLI and the Desktop App). Sessions appear in the popover alongside Claude Code and Codex, showing active tools, models, and nested subagents. Set it up in Setup or Settings › Antigravity.

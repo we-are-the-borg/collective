@@ -5,6 +5,17 @@ each section lists the merged pull requests by type.
 
 <!-- git-cliff: end of header -->
 
+## 1.5.0
+
+### Features
+
+- **popover:** Allow pinning and dragging the popover
+
+### Bug Fixes
+
+- **popover:** Update panel NSAppearance live when scheme changes
+- **settings:** Disable text selection on command lines
+
 ## 1.4.0
 
 ### Features
