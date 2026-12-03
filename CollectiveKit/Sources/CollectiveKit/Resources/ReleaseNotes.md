@@ -4,7 +4,10 @@ Handwritten changelog and release notes for each version of The Collective. See 
 
 ## 1.5.0
 
-<!-- What changed for users of The Collective, in their words. Required: publish stops while this section is empty. -->
+- **Pin the popover:** Click the pin button or drag the title bar to detach the popover into a window you can move anywhere, including a second screen. While pinned, it stays open, appears in the Dock and ⌘Tab, and remembers its position across relaunches. Click the pin again to snap it back under the menu bar icon, or press ⌘W to close it.
+- Made the popover slightly wider to fit the pin button.
+- The popover's menus and scroll bars now update between light and dark immediately when you change the color scheme in Settings › Appearance.
+- Fixed command lines in Setup and Settings occasionally rendering upside down after an update. Command lines are no longer selectable—use the Copy button next to each one instead.
 
 ## 1.4.0
 
