@@ -327,7 +327,8 @@ final class CollectiveModel {
     private func restartReading(whileStopped: (() async -> Void)? = nil) {
         // Undo rows refer to the state about to be replaced. Their marks are
         // saved and restored into the new state, so committing keeps them
-        // archived; the popover is closed anyway while the settings window is used.
+        // archived. The popover is closed while the settings window is used, or
+        // pinned and no longer key, which committed them already.
         undo.commitAll()
         updateUndoExpiry()
         // The state is about to be read anew; the new reader's backlog arms it again.
