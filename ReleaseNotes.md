@@ -2,6 +2,10 @@
 
 Handwritten changelog and release notes for each version of The Collective. See the full list of changes in [`CHANGELOG.md`](CHANGELOG.md).
 
+## 1.5.0
+
+<!-- What changed for users of The Collective, in their words. Required: publish stops while this section is empty. -->
+
 ## 1.4.0
 
 - **Google Antigravity** is now supported (both the `agy` CLI and the Desktop App). Sessions appear in the popover alongside Claude Code and Codex, showing active tools, models, and nested subagents. Set it up in Setup or Settings › Antigravity.
