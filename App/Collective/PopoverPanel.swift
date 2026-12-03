@@ -55,16 +55,28 @@ final class PopoverController: NSObject, NSWindowDelegate {
             self, selector: #selector(appDidBecomeActive),
             name: NSApplication.didBecomeActiveNotification, object: nil
         )
+        // The Appearance pane writes the scheme choice to the defaults (`ThemeDefaults`).
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(defaultsChanged),
+            name: UserDefaults.didChangeNotification, object: nil
+        )
         DockPresence.raisePinnedPopover = { [weak self] in self?.bringToFront() }
     }
 
     /// The content's preferred color scheme reaches a window only from its content view, and
     /// the hosting view sits in `container`; so the panel takes the active scheme's variant
     /// itself, for the menus, dialogs and scroll bars the system draws in it.
-    /// Read on every open, as only the settings change the choice and the popover is closed
-    /// then.
+    /// Read on every open and whenever the choice, macOS or the catalog changes, as a
+    /// pinned popover stays open while Settings › Appearance is in use.
     private func applyAppearance() {
-        panel.appearance = ThemeDefaults.activeNSAppearance()
+        let appearance = ThemeDefaults.activeNSAppearance()
+        if panel.appearance?.name != appearance?.name { panel.appearance = appearance }
+    }
+
+    /// Any default the app writes, the pinned popover's position included; only a change of
+    /// the active variant reaches the panel.
+    @objc private nonisolated func defaultsChanged() {
+        Task { @MainActor [weak self] in self?.applyAppearance() }
     }
 
     /// macOS can turn light or dark while the popover shows, e.g. on the automatic schedule, and
