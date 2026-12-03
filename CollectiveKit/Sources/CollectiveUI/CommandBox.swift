@@ -101,7 +101,8 @@ private struct CommandRow: View {
                     // reports a one-line minimum height, so a content-sized window (setup) truncated with "…".
                     .lineLimit(nil)
                     .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
+                    // Not selectable: the Copy button copies the exact line, and selectable text was
+                    // once drawn upside down after a run changed the box around it (#33).
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if let tag = entry.tag {
                     Text(tag)
