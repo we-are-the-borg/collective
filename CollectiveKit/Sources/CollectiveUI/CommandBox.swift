@@ -102,7 +102,7 @@ private struct CommandRow: View {
                     .lineLimit(nil)
                     .fixedSize(horizontal: false, vertical: true)
                     // Not selectable: the Copy button copies the exact line, and selectable text was
-                    // once drawn upside down after a run changed the box around it (#33).
+                    // once drawn upside down after a run changed the box around it.
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if let tag = entry.tag {
                     Text(tag)
