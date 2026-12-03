@@ -51,6 +51,11 @@ final class PopoverController: NSObject, NSWindowDelegate {
             self, selector: #selector(screenParametersChanged),
             name: NSApplication.didChangeScreenParametersNotification, object: nil
         )
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(appDidBecomeActive),
+            name: NSApplication.didBecomeActiveNotification, object: nil
+        )
+        DockPresence.raisePinnedPopover = { [weak self] in self?.bringToFront() }
     }
 
     /// The content's preferred color scheme reaches a window only from its content view, and
@@ -98,8 +103,7 @@ final class PopoverController: NSObject, NSWindowDelegate {
     func restorePinned(button: NSStatusBarButton) {
         guard !isOpen, let topLeft = PinnedPopoverDefaults.topLeft, let main = NSScreen.screens.first else { return }
         self.button = button
-        window.isPinned = true
-        panel.isPinned = true
+        setPinned(true)
         let hostingView = showContent(on: main)
         let frame = PinnedPopoverPlacement.frame(
             topLeft: topLeft, contentSize: hostingView.fittingSize,
@@ -180,8 +184,7 @@ final class PopoverController: NSObject, NSWindowDelegate {
     private func pin() {
         guard isOpen, !isPinned else { return }
         stopWatchingForClosing()
-        window.isPinned = true
-        panel.isPinned = true
+        setPinned(true)
         PinnedPopoverDefaults.topLeft = Self.topLeft(of: panel.frame)
         onOpenChange(true)
     }
@@ -190,8 +193,7 @@ final class PopoverController: NSObject, NSWindowDelegate {
     /// until the next click elsewhere.
     private func unpin() {
         guard isOpen, isPinned else { return }
-        window.isPinned = false
-        panel.isPinned = false
+        setPinned(false)
         PinnedPopoverDefaults.topLeft = nil
         if let button, let buttonWindow = button.window, let iconScreen = buttonWindow.screen {
             let screen = panel.screen ?? iconScreen
@@ -209,7 +211,27 @@ final class PopoverController: NSObject, NSWindowDelegate {
         onOpenChange(true)
     }
 
-    /// A click on the icon or a notification while pinned.
+    /// The one place the pinned state changes. Pinned, the popover is a window
+    /// of the app's own: the app shows in the Dock and in ⌘Tab (`DockPresence`).
+    private func setPinned(_ pinned: Bool) {
+        window.isPinned = pinned
+        panel.isPinned = pinned
+        if pinned { DockPresence.opened(DockPresence.pinnedPopoverID) } else { DockPresence.closed(DockPresence.pinnedPopoverID) }
+    }
+
+    /// The app came to the front by ⌘Tab: a pinned popover that is the app's
+    /// only window comes along and takes key. With settings or setup open,
+    /// that window keeps key (`bringToFront(id:)` activates the app as well).
+    /// On the next turn, so an activation that hands on to a terminal at once
+    /// leaves it alone.
+    @objc private nonisolated func appDidBecomeActive() {
+        Task { @MainActor [weak self] in
+            guard let self, isOpen, isPinned, NSApp.isActive, DockPresence.showsOnlyPinnedPopover else { return }
+            bringToFront()
+        }
+    }
+
+    /// A click on the icon or a notification while pinned, ⌘Tab or the Dock icon.
     func bringToFront() {
         guard isPinned else { return }
         panel.orderFrontRegardless()
@@ -260,8 +282,7 @@ final class PopoverController: NSObject, NSWindowDelegate {
         self.content = nil
         stopWatchingForClosing()
         if isPinned {
-            window.isPinned = false
-            panel.isPinned = false
+            setPinned(false)
             PinnedPopoverDefaults.topLeft = nil
         }
         panel.hideShadow()

@@ -80,8 +80,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         false
     }
 
-    /// The Dock icon exists only while setup or settings is open; a click
-    /// brings that window back instead of letting SwiftUI open a new one.
+    /// The Dock icon exists only while setup or settings is open or the
+    /// popover is pinned; a click brings those back instead of letting SwiftUI
+    /// open a new window.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         !DockPresence.raiseOpenWindows()
     }
