@@ -287,6 +287,17 @@
         }
       }
     },
+    "Pin" : {
+      "comment" : "Tooltip and accessibility label of the pin button in the popover's title bar; pins the popover so it stays open as a window the user can move, e.g. to a second screen.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pin"
+          }
+        }
+      }
+    },
     "Quit The Collective" : {
       "comment" : "Plain button at the bottom of the settings window sidebar that quits the app.",
       "localizations" : {
@@ -503,6 +514,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Undo"
+          }
+        }
+      }
+    },
+    "Unpin" : {
+      "comment" : "Tooltip and accessibility label of the pin button while the popover is pinned; puts it back under the menu bar icon.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unpin"
           }
         }
       }

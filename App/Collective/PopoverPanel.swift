@@ -7,16 +7,25 @@ import SwiftUI
 /// the way a menu bar popover closes: on a click anywhere else, Esc, a Space
 /// change or the panel losing key. `MenuBarExtra` did this before the app had its own status item.
 ///
+/// Pinned (the pin button or a drag of the title bar), the panel is a window of
+/// its own: it stays open, moves with the title bar, shows on every Space and
+/// keeps its place across launches (`PinnedPopoverDefaults`). Becoming key then
+/// counts as an opening for the model and resigning key as a closing, so what
+/// it showed is read once the user leaves it.
+///
 /// The SwiftUI content exists only while the panel shows, so its clock neither
 /// ticks nor renders in the background; the expansion state lives in the model
 /// and survives.
 final class PopoverController: NSObject, NSWindowDelegate {
     private let model: CollectiveModel
     private let panel = PopoverPanel()
+    private let window = PopoverWindowState()
     /// Set while the panel shows, so a second close is a no-op.
     private var content: NSView?
     private var clickMonitor: Any?
     private var spaceObserver: (any NSObjectProtocol)?
+    /// The status item's button, for unpinning back under it.
+    private weak var button: NSStatusBarButton?
 
     /// "Set Up…" in the warning block; whoever opens the window closes the popover.
     var onSetUp: () -> Void = {}
@@ -24,17 +33,24 @@ final class PopoverController: NSObject, NSWindowDelegate {
     var onSettings: () -> Void = {}
     /// The footer's update link; whoever opens the source's settings pane or the update window closes the popover.
     var onOpenUpdate: (UpdateFooterLink.Target) -> Void = { _ in }
-    /// Called after every open and close, for the status item's highlight.
+    /// Called after every open, close, pin and unpin, for the status item's highlight.
     var onOpenChange: (Bool) -> Void = { _ in }
 
     var isOpen: Bool { content != nil }
+    var isPinned: Bool { window.isPinned }
 
     init(model: CollectiveModel) {
         self.model = model
         super.init()
         panel.delegate = self
-        panel.onCancel = { [weak self] in self?.close() }
+        panel.onCancel = { [weak self] in self?.closeUnlessPinned() }
+        panel.onCloseRequest = { [weak self] in self?.close() }
         followSystemAppearance()
+        // Selector-based, so the center drops it when the controller goes away.
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(screenParametersChanged),
+            name: NSApplication.didChangeScreenParametersNotification, object: nil
+        )
     }
 
     /// The content's preferred color scheme reaches a window only from its content view, and
@@ -62,14 +78,54 @@ final class PopoverController: NSObject, NSWindowDelegate {
 
     func open(under button: NSStatusBarButton) {
         guard !isOpen, let buttonWindow = button.window, let screen = buttonWindow.screen else { return }
+        self.button = button
         // Before the hosting view builds the first model: the idle classification is fixed at this moment, or at the backlog's end when the popover opens during loading (`CollectiveModel.popoverOpened`, `IdleOpening`).
         model.popoverOpened()
+        let hostingView = showContent(on: screen)
+        let iconFrame = buttonWindow.convertToScreen(button.convert(button.bounds, to: nil))
+        let frame = PopoverPlacement.frame(iconFrame: iconFrame, contentSize: hostingView.fittingSize, visibleFrame: screen.visibleFrame)
+        panel.setFrame(frame, display: false)
+        // Key without activating the app: the frontmost app stays frontmost,
+        // while ⌘Z, ⌘⌫, ⌘, and the arrow keys reach the popover.
+        panel.makeKeyAndOrderFront(nil)
+        panel.showShadow()
+        watchForClosing(iconFrame: iconFrame)
+        onOpenChange(true)
+    }
+
+    /// At launch, when the popover was pinned at quit: pinned again where it
+    /// was, without taking key from the frontmost app.
+    func restorePinned(button: NSStatusBarButton) {
+        guard !isOpen, let topLeft = PinnedPopoverDefaults.topLeft, let main = NSScreen.screens.first else { return }
+        self.button = button
+        window.isPinned = true
+        panel.isPinned = true
+        let hostingView = showContent(on: main)
+        let frame = PinnedPopoverPlacement.frame(
+            topLeft: topLeft, contentSize: hostingView.fittingSize,
+            visibleFrames: NSScreen.screens.map(\.visibleFrame), mainVisibleFrame: main.visibleFrame
+        )
+        panel.setFrame(frame, display: false)
+        panel.orderFrontRegardless()
+        panel.showShadow()
+        updateVisibleHeight()
+        PinnedPopoverDefaults.topLeft = Self.topLeft(of: frame)
+        onOpenChange(true)
+    }
+
+    /// Builds the content into the panel and lays it out once for `screen`.
+    private func showContent(on screen: NSScreen) -> NSView {
         applyAppearance()
+        window.visibleHeight = screen.visibleFrame.height
         let hostingView = NSHostingView(rootView: PopoverContent(
             model: model,
+            window: window,
             onSetUp: { [weak self] in self?.onSetUp() },
             onSettings: { [weak self] in self?.onSettings() },
-            onOpenUpdate: { [weak self] in self?.onOpenUpdate($0) }
+            onOpenUpdate: { [weak self] in self?.onOpenUpdate($0) },
+            onTogglePin: { [weak self] in self?.togglePin() },
+            onDragBegan: { [weak self] in self?.pin() },
+            onDragEnded: { [weak self] in self?.settlePinned() }
         )
         .themedFromDefaults())
         // The default sizing options let the content size the panel: AppKit
@@ -85,22 +141,17 @@ final class PopoverController: NSObject, NSWindowDelegate {
         ])
         content = hostingView
         model.checkIntegrationsIfStale()
-
         // The first layout pass measures the list, which starts out empty.
         container.layoutSubtreeIfNeeded()
-        let iconFrame = buttonWindow.convertToScreen(button.convert(button.bounds, to: nil))
-        let frame = PopoverPlacement.frame(iconFrame: iconFrame, contentSize: hostingView.fittingSize, visibleFrame: screen.visibleFrame)
-        panel.setFrame(frame, display: false)
-        // Key without activating the app: the frontmost app stays frontmost,
-        // while ⌘Z, ⌘⌫, ⌘, and the arrow keys reach the popover.
-        panel.makeKeyAndOrderFront(nil)
-        panel.showShadow()
+        return hostingView
+    }
 
-        // Clicks in other apps, on the desktop or on another status item. The
-        // mouse-down on this app's own icon reaches the monitor as well, as if
-        // it went to another app; it is left to the toggle, which would
-        // otherwise reopen what the monitor just closed. A global event has no
-        // window, so its location is on the screen.
+    /// Clicks in other apps, on the desktop or on another status item. The
+    /// mouse-down on this app's own icon reaches the monitor as well, as if
+    /// it went to another app; it is left to the toggle, which would
+    /// otherwise reopen what the monitor just closed. A global event has no
+    /// window, so its location is on the screen.
+    private func watchForClosing(iconFrame: CGRect) {
         clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
             guard !iconFrame.contains(event.locationInWindow) else { return }
             MainActor.assumeIsolated { self?.close() }
@@ -110,19 +161,109 @@ final class PopoverController: NSObject, NSWindowDelegate {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.close() }
         }
-        onOpenChange(true)
     }
 
-    /// Every path that hides the panel ends here; closing commits the archives
-    /// that could still be undone.
-    func close() {
-        // Cleared first: ordering out resigns key, which calls back in here.
-        guard let content else { return }
-        self.content = nil
+    private func stopWatchingForClosing() {
         if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
         clickMonitor = nil
         if let spaceObserver { NSWorkspace.shared.notificationCenter.removeObserver(spaceObserver) }
         spaceObserver = nil
+    }
+
+    // MARK: Pinning
+
+    func togglePin() {
+        if isPinned { unpin() } else { pin() }
+    }
+
+    /// Where it is; from now on it stays open and moves with the title bar.
+    private func pin() {
+        guard isOpen, !isPinned else { return }
+        stopWatchingForClosing()
+        window.isPinned = true
+        panel.isPinned = true
+        PinnedPopoverDefaults.topLeft = Self.topLeft(of: panel.frame)
+        onOpenChange(true)
+    }
+
+    /// Back under the icon of the screen it is on, open as a popover again
+    /// until the next click elsewhere.
+    private func unpin() {
+        guard isOpen, isPinned else { return }
+        window.isPinned = false
+        panel.isPinned = false
+        PinnedPopoverDefaults.topLeft = nil
+        if let button, let buttonWindow = button.window, let iconScreen = buttonWindow.screen {
+            let screen = panel.screen ?? iconScreen
+            let iconFrame = PinnedPopoverPlacement.iconFrame(
+                buttonWindow.convertToScreen(button.convert(button.bounds, to: nil)),
+                from: iconScreen.frame, to: screen.frame
+            )
+            let size = content?.fittingSize ?? panel.frame.size
+            panel.setFrame(PopoverPlacement.frame(iconFrame: iconFrame, contentSize: size, visibleFrame: screen.visibleFrame), display: true)
+            watchForClosing(iconFrame: iconFrame)
+        } else {
+            watchForClosing(iconFrame: .zero)
+        }
+        panel.makeKeyAndOrderFront(nil)
+        onOpenChange(true)
+    }
+
+    /// A click on the icon or a notification while pinned.
+    func bringToFront() {
+        guard isPinned else { return }
+        panel.orderFrontRegardless()
+        panel.makeKey()
+    }
+
+    /// After a move, a change of size or of the screens: kept inside a screen
+    /// (`PinnedPopoverPlacement`) and remembered.
+    private func settlePinned() {
+        guard isPinned, let main = NSScreen.screens.first else { return }
+        let frame = PinnedPopoverPlacement.frame(
+            topLeft: Self.topLeft(of: panel.frame), contentSize: content?.fittingSize ?? panel.frame.size,
+            visibleFrames: NSScreen.screens.map(\.visibleFrame), mainVisibleFrame: main.visibleFrame
+        )
+        if frame != panel.frame { panel.setFrame(frame, display: true) }
+        updateVisibleHeight()
+        PinnedPopoverDefaults.topLeft = Self.topLeft(of: frame)
+    }
+
+    private func updateVisibleHeight() {
+        if let screen = panel.screen, window.visibleHeight != screen.visibleFrame.height {
+            window.visibleHeight = screen.visibleFrame.height
+        }
+    }
+
+    private static func topLeft(of frame: CGRect) -> CGPoint {
+        CGPoint(x: frame.minX, y: frame.maxY)
+    }
+
+    @objc private nonisolated func screenParametersChanged() {
+        Task { @MainActor [weak self] in self?.settlePinned() }
+    }
+
+    // MARK: Closing
+
+    /// Opening a window from the popover, a jump to a terminal, the icon's
+    /// menu: a popover under the icon closes, a pinned one stays.
+    func closeUnlessPinned() {
+        if !isPinned { close() }
+    }
+
+    /// Every path that hides the panel ends here; closing commits the archives
+    /// that could still be undone. A pinned popover closes with ⌘W and is no
+    /// longer pinned at the next launch.
+    func close() {
+        // Cleared first: ordering out resigns key, which calls back in here.
+        guard let content else { return }
+        self.content = nil
+        stopWatchingForClosing()
+        if isPinned {
+            window.isPinned = false
+            panel.isPinned = false
+            PinnedPopoverDefaults.topLeft = nil
+        }
         panel.hideShadow()
         panel.orderOut(nil)
         content.removeFromSuperview()
@@ -132,20 +273,57 @@ final class PopoverController: NSObject, NSWindowDelegate {
 
     // MARK: NSWindowDelegate
 
-    /// Covers clicks into this app's other windows and the app being switched away from.
+    /// Covers clicks into this app's other windows and the app being switched
+    /// away from. A pinned popover stays, and the model takes leaving it as a closing.
     func windowDidResignKey(_ notification: Notification) {
-        close()
+        guard isOpen else { return }
+        if isPinned { model.popoverClosed() } else { close() }
+    }
+
+    /// A pinned popover counts becoming key as an opening; under the icon it is key from its opening on.
+    func windowDidBecomeKey(_ notification: Notification) {
+        guard isOpen, isPinned else { return }
+        model.pinnedPopoverFocused()
     }
 
     /// The shadow is a window of its own, which resizing the panel leaves
-    /// behind; AppKit keeps the top edge, so the frame moves as well.
+    /// behind; AppKit keeps the top edge, so the frame moves as well. Pinned,
+    /// grown content may reach past the screen's bottom and moves up.
     func windowDidResize(_ notification: Notification) {
         panel.updateShadowFrame()
+        settlePinned()
+    }
+
+    func windowDidChangeScreen(_ notification: Notification) {
+        updateVisibleHeight()
+    }
+}
+
+/// Where a pinned popover's top-left corner is kept between launches; absent
+/// while it is not pinned.
+enum PinnedPopoverDefaults {
+    static let topLeftKey = "popoverPinnedTopLeft"
+
+    static var topLeft: CGPoint? {
+        get {
+            guard let stored = UserDefaults.standard.string(forKey: topLeftKey) else { return nil }
+            return NSPointFromString(stored)
+        }
+        set {
+            if let newValue {
+                UserDefaults.standard.set(NSStringFromPoint(newValue), forKey: topLeftKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: topLeftKey)
+            }
+        }
     }
 }
 
 /// The popover's window. Non-activating, so opening it leaves the frontmost
 /// app active, yet it can become key for the popover's shortcuts and focus.
+///
+/// Pinned, it lies at the normal level, so other windows can cover it, and
+/// shows on every Space; the title bar moves it (`TitleBarDragArea`).
 ///
 /// Level `.statusBar` puts it with the menu bar it hangs from: above normal
 /// and floating windows and the Dock, below menus and tooltips, including the
@@ -161,11 +339,25 @@ final class PopoverPanel: NSPanel {
     let container = NSView()
     private let shadow = PopoverShadowWindow()
     var onCancel: () -> Void = {}
+    /// ⌘W while pinned; the panel has no menu bar that would send it.
+    var onCloseRequest: () -> Void = {}
+
+    var isPinned = false {
+        didSet {
+            level = isPinned ? .normal : .statusBar
+            collectionBehavior = isPinned ? Self.pinnedBehavior : Self.behavior
+            shadow.level = level
+            shadow.collectionBehavior = collectionBehavior
+        }
+    }
+
+    static let behavior: NSWindow.CollectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .transient, .ignoresCycle]
+    static let pinnedBehavior: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
 
     init() {
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         level = .statusBar
-        collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .transient, .ignoresCycle]
+        collectionBehavior = Self.behavior
         isOpaque = false
         backgroundColor = .clear
         hasShadow = false
@@ -183,6 +375,14 @@ final class PopoverPanel: NSPanel {
     /// Esc.
     override func cancelOperation(_ sender: Any?) {
         onCancel()
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if isPinned, event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command, event.charactersIgnoringModifiers == "w" {
+            onCloseRequest()
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
     }
 
     /// Puts the shadow under the panel; as a child window it follows the panel's

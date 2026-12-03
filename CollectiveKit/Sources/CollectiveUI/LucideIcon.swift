@@ -25,6 +25,7 @@ public enum LucideIcon: String, CaseIterable, Sendable {
     case search
     case x
     case triangleAlert = "triangle-alert"
+    case pin
 }
 
 /// A Lucide icon `size` points square, drawn as a template in the current foreground style,
