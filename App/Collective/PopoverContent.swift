@@ -1,6 +1,7 @@
 import AppKit
 import CollectiveKit
 import CollectiveUI
+import Observation
 import SubspaceKit
 import SwiftUI
 
@@ -11,9 +12,13 @@ import SwiftUI
 /// the times that count have their own at the leaves.
 struct PopoverContent: View {
     let model: CollectiveModel
+    let window: PopoverWindowState
     let onSetUp: () -> Void
     let onSettings: () -> Void
     let onOpenUpdate: (UpdateFooterLink.Target) -> Void
+    let onTogglePin: () -> Void
+    let onDragBegan: () -> Void
+    let onDragEnded: () -> Void
 
     var body: some View {
         ModelClock { now in model.popoverModel(now: now) } content: { popover in
@@ -32,8 +37,20 @@ struct PopoverContent: View {
                 onSettings: onSettings,
                 onOpenUpdate: onOpenUpdate,
                 onShowTerminal: { _ = model.showTerminal($0) },
-                onRowSeen: model.rowSeen
+                onRowSeen: model.rowSeen,
+                pinning: PopoverPinning(isPinned: window.isPinned, toggle: onTogglePin, dragBegan: onDragBegan, dragEnded: onDragEnded)
             )
         }
+        .environment(\.popoverVisibleHeight, window.visibleHeight)
+        .environment(\.rowSeenEpoch, model.rowSeenEpoch)
     }
+}
+
+/// What the popover's content needs to know about its window, kept by
+/// `PopoverController`.
+@MainActor @Observable
+final class PopoverWindowState {
+    var isPinned = false
+    /// The visible height of the screen the panel is on.
+    var visibleHeight: CGFloat?
 }

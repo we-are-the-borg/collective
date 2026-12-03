@@ -172,6 +172,9 @@ final class CollectiveModel {
     /// Defensive guard: only rows seen while the popover is open count as read,
     /// whatever the hosting view's lifetime.
     @ObservationIgnored private var isPopoverOpen = false
+    /// Counts the times a pinned popover became key; its rows in view tell
+    /// they are seen again (`\.rowSeenEpoch`), as at an opening.
+    private(set) var rowSeenEpoch = 0
     /// Set once the backlog is read: until then the reader's own prune at its
     /// start is still to come or running.
     @ObservationIgnored private var storeReader: SpoolReader?
@@ -676,6 +679,15 @@ final class CollectiveModel {
         idleOpening.popoverOpened(state, at: Date(), isLoading: isLoading)
         expansion.popoverOpened()
         isPopoverOpen = true
+    }
+
+    /// A pinned popover became key: from now on it reads what it shows and
+    /// classifies by a snapshot, as an opening does, but keeps its tab. Its
+    /// resigning key is `popoverClosed()`.
+    func pinnedPopoverFocused() {
+        idleOpening.popoverOpened(state, at: Date(), isLoading: isLoading)
+        isPopoverOpen = true
+        rowSeenEpoch += 1
     }
 
     /// Closing the popover commits every archive; the marks are already saved.

@@ -22,6 +22,10 @@ public struct PopoverView: View {
     private let onOpenUpdate: (UpdateFooterLink.Target) -> Void
     private let onShowTerminal: (SessionKey) -> Void
     private let onRowSeen: (SessionItem) -> Void
+    private let pinning: PopoverPinning?
+
+    /// The screen's visible height the list is capped by; nil reads the main screen.
+    @Environment(\.popoverVisibleHeight) private var visibleHeight
 
     /// The reply card's one flow: the host below, the list
     /// and the rows all feed it, through `\.replyCard`.
@@ -44,6 +48,7 @@ public struct PopoverView: View {
     ///     session's terminal forward and closes the popover.
     ///   - onRowSeen: A row is at least half in view, or its unread turn end
     ///     changed while it is; the app counts it read once the popover closes.
+    ///   - pinning: The pin button and the title bar's drag area; nil shows neither.
     public init(
         _ model: PopoverModel,
         onSelectTab: @escaping (PopoverTab) -> Void = { _ in },
@@ -59,7 +64,8 @@ public struct PopoverView: View {
         onSettings: @escaping () -> Void = {},
         onOpenUpdate: @escaping (UpdateFooterLink.Target) -> Void = { _ in },
         onShowTerminal: @escaping (SessionKey) -> Void = { _ in },
-        onRowSeen: @escaping (SessionItem) -> Void = { _ in }
+        onRowSeen: @escaping (SessionItem) -> Void = { _ in },
+        pinning: PopoverPinning? = nil
     ) {
         self.model = model
         self.onSelectTab = onSelectTab
@@ -76,6 +82,7 @@ public struct PopoverView: View {
         self.onOpenUpdate = onOpenUpdate
         self.onShowTerminal = onShowTerminal
         self.onRowSeen = onRowSeen
+        self.pinning = pinning
     }
 
     public var body: some View {
@@ -98,7 +105,8 @@ public struct PopoverView: View {
             )
             statusBar
         }
-        .frame(width: 400)
+        // 400 plus the pin button (28) and its spacing (2), so the tabs keep the room they had before it.
+        .frame(width: pinning == nil ? 400 : 430)
         .tracksKeyboardUse()
         .font(.plexSans(13))
         .foregroundStyle(.role(.text))
@@ -120,9 +128,9 @@ public struct PopoverView: View {
         .environment(\.replyCard, replyCard)
     }
 
-    /// 70 % of the screen's visible height; the list is sized to its content below that.
+    /// 70 % of the visible height of the popover's screen; the list is sized to its content below that.
     private var maxListHeight: CGFloat {
-        (NSScreen.main?.visibleFrame.height ?? 800) * 0.7
+        (visibleHeight ?? NSScreen.main?.visibleFrame.height ?? 800) * 0.7
     }
 
     /// The parts of a line with " · " between each two, in the line's style.
@@ -143,7 +151,15 @@ public struct PopoverView: View {
             .accessibilityElement(children: .contain)
             .accessibilityAddTraits(.isTabBar)
             .accessibilityLabel(Text("Sessions", bundle: .module))
-            Spacer(minLength: 0)
+            if let pinning {
+                TitleBarDragArea(onBegan: pinning.dragBegan, onEnded: pinning.dragEnded)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    // Like the spacer it stands for: only what the tabs and buttons leave.
+                    .layoutPriority(-1)
+                PinButton(pinning: pinning)
+            } else {
+                Spacer(minLength: 0)
+            }
             Button(action: onSettings) {
                 LucideImage(.settings, size: 15)
                     .foregroundStyle(.role(.textMuted))
@@ -192,6 +208,52 @@ public struct PopoverView: View {
         .frame(height: 28)
         .background(.role(.surfaceSunken))
     }
+}
+
+/// Pinning the popover (`PopoverController` in the app): whether it is pinned,
+/// the pin button, and a drag of the title bar's free area, which pins it as well.
+public struct PopoverPinning {
+    public let isPinned: Bool
+    public let toggle: () -> Void
+    /// A drag of the title bar started; the window moves with the pointer from now on.
+    public let dragBegan: () -> Void
+    /// The drag ended.
+    public let dragEnded: () -> Void
+
+    public init(isPinned: Bool, toggle: @escaping () -> Void, dragBegan: @escaping () -> Void, dragEnded: @escaping () -> Void) {
+        self.isPinned = isPinned
+        self.toggle = toggle
+        self.dragBegan = dragBegan
+        self.dragEnded = dragEnded
+    }
+}
+
+/// Lucide pin, left of Settings. Pinned, it stands like the selected tab
+/// (`--surface-raised` with a 1 px `--border` frame) with the symbol in `--accent`.
+private struct PinButton: View {
+    let pinning: PopoverPinning
+
+    var body: some View {
+        Button(action: pinning.toggle) {
+            LucideImage(.pin, size: 15)
+                .foregroundStyle(.role(pinning.isPinned ? .accent : .textMuted))
+                .frame(width: 28, height: 26)
+        }
+        .buttonStyle(PopoverIconButtonStyle(restingFill: pinning.isPinned ? .surfaceRaised : nil, framed: pinning.isPinned))
+        .help(pinning.isPinned ? Text("Unpin", bundle: .module) : Text("Pin", bundle: .module))
+        .accessibilityLabel(pinning.isPinned ? Text("Unpin", bundle: .module) : Text("Pin", bundle: .module))
+        .accessibilityAddTraits(pinning.isPinned ? .isSelected : [])
+    }
+}
+
+extension EnvironmentValues {
+    /// The visible height of the screen the popover is on, which caps its list;
+    /// nil reads the main screen.
+    @Entry public var popoverVisibleHeight: CGFloat?
+    /// Counts up whenever the popover starts reading anew without opening, as a
+    /// pinned popover does when it becomes key: every row in view then tells it
+    /// is seen again.
+    @Entry public var rowSeenEpoch: Int = 0
 }
 
 /// The 1 px `--border` line under the title bar.

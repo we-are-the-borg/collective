@@ -7,8 +7,8 @@ import SubspaceKit
 import SwiftUI
 
 /// The menu bar icon. Its image follows the model; a left click toggles the
-/// popover, a right click or Control-click opens the icon menu, which
-/// `MenuBarExtra` could not offer.
+/// popover, or brings it to the front while it is pinned, a right click or
+/// Control-click opens the icon menu, which `MenuBarExtra` could not offer.
 final class StatusItemController: NSObject {
     private let model: CollectiveModel
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -91,6 +91,8 @@ final class StatusItemController: NSObject {
             name: NSApplication.didChangeScreenParametersNotification, object: nil
         )
         updateImage()
+        // Pinned at quit: pinned again where it was.
+        popover.restorePinned(button: button)
     }
 
     @objc private nonisolated func screenParametersChanged() {
@@ -156,6 +158,8 @@ final class StatusItemController: NSObject {
         let event = NSApp.currentEvent
         if event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true {
             showMenu()
+        } else if popover.isPinned {
+            popover.bringToFront()
         } else if popover.isOpen {
             popover.close()
         } else if let button = statusItem.button {
@@ -163,21 +167,25 @@ final class StatusItemController: NSObject {
         }
     }
 
-    /// A click on a notification: opens the popover, and leaves it open if it is.
+    /// A click on a notification: opens the popover, and leaves it open if it
+    /// is; a pinned one comes to the front.
     func openPopover() {
+        if popover.isPinned { return popover.bringToFront() }
         guard !popover.isOpen, let button = statusItem.button else { return }
         popover.open(under: button)
     }
 
-    /// After a jump to a session's terminal; nothing happens if it is closed.
+    /// After a jump to a session's terminal; nothing happens if it is closed
+    /// or pinned.
     func closePopover() {
-        popover.close()
+        popover.closeUnlessPinned()
     }
 
     /// The button drops its highlight when the click that opened the popover
-    /// ends, so it is set again on the next turn.
+    /// ends, so it is set again on the next turn. A pinned popover hangs from
+    /// no icon, so the icon isn't highlighted then.
     private func highlight(_ isOpen: Bool) {
-        Task { @MainActor in statusItem.button?.highlight(isOpen && popover.isOpen) }
+        Task { @MainActor in statusItem.button?.highlight(isOpen && popover.isOpen && !popover.isPinned) }
     }
 
     // MARK: Menu
@@ -185,7 +193,7 @@ final class StatusItemController: NSObject {
     /// Built on every open, so "Set Up…" follows the current connection. Set
     /// only for this click, so a left click keeps toggling the popover.
     private func showMenu() {
-        popover.close()
+        popover.closeUnlessPinned()
         let menu = NSMenu()
         for item in StatusMenuModel(connection: model.connection).items {
             menu.addItem(menuItem(for: item))
@@ -221,12 +229,12 @@ final class StatusItemController: NSObject {
     // MARK: Windows
 
     @objc private func openSettings() {
-        popover.close()
+        popover.closeUnlessPinned()
         withOpenWindow { $0.openSettingsWindow() }
     }
 
     private func openUpdate(_ target: UpdateFooterLink.Target) {
-        popover.close()
+        popover.closeUnlessPinned()
         switch target {
         case .source(let source): withOpenWindow { $0.openSettingsWindow(on: .source(source)) }
         case .app: model.showAppUpdate()
@@ -234,7 +242,7 @@ final class StatusItemController: NSObject {
     }
 
     @objc private func openSetUp() {
-        popover.close()
+        popover.closeUnlessPinned()
         withOpenWindow { $0.openSetupWindow() }
     }
 

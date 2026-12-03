@@ -239,11 +239,13 @@ public struct SessionListView: View {
 
 /// A row tells when at least half of it came into the scroll view's view, and
 /// again when its unread turn end changes while it stays there: a turn that
-/// ends under the user's eyes is seen too. Undo rows tell nothing.
+/// ends under the user's eyes is seen too. Also again when the popover starts
+/// reading anew (`rowSeenEpoch`). Undo rows tell nothing.
 private struct ReportsSeen: ViewModifier {
     let item: SessionItem
     let onSeen: (SessionItem) -> Void
     @State private var isVisible = false
+    @Environment(\.rowSeenEpoch) private var epoch
 
     func body(content: Content) -> some View {
         content
@@ -252,6 +254,7 @@ private struct ReportsSeen: ViewModifier {
                 if visible { report() }
             }
             .onChange(of: item.unreadTurnEndedAt) { if isVisible { report() } }
+            .onChange(of: epoch) { if isVisible { report() } }
     }
 
     private func report() {

@@ -26,3 +26,4 @@ Copied unmodified from the [Lucide](https://lucide.dev) npm package `lucide-stat
 | `search` | `search.svg` | the scheme browser's search field |
 | `x` | `x.svg` | Clear search, closing the popover's reply card |
 | `triangle-alert` | `triangle-alert.svg` | the fallback notice under an Appearance slot |
+| `pin` | `pin.svg` | pinning the popover |
