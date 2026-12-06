@@ -1,6 +1,6 @@
 ---
 name: Ticket
-about: Structured issue for /grmlin:ticket (feature, bug, spike or decision)
+about: Structured issue for planned work (feature, bug, spike or decision)
 title: ""
 labels: ""
 assignees: ""
@@ -20,4 +20,4 @@ assignees: ""
 - [ ]
 
 ## Depends on
-<!-- e.g. Blocked by #123 — remove this section if none. -->
+<!-- The issues this one waits for; remove this section if none. -->
