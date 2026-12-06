@@ -4,7 +4,7 @@
 
 ## Checks
 
-- [ ] Tests pass locally (`swift test` in `CollectiveKit/` and `SubspaceKit/`, see CLAUDE.md › Commands)
-- [ ] The app builds (`xcodebuild … build`, see CLAUDE.md › Commands)
+- [ ] Tests pass locally (`swift test` in `CollectiveKit/` and `SubspaceKit/`, see AGENTS.md › Commands)
+- [ ] The app builds (`xcodebuild … build`, see AGENTS.md › Commands)
 - [ ] `scripts/public-check.sh` reports nothing
 - [ ] UI changes: screenshots attached, light and dark
