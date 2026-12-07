@@ -18,8 +18,8 @@ public struct TerminalIdentifiers: Sendable, Equatable {
     /// captured shape counts. A host's identifiers name the host's tab, never
     /// the session's, so they only tell the app.
     func target(_ ownership: TerminalOwnership) -> TerminalTarget? {
-        let bundleID = variables["__CFBundleIdentifier"].flatMap { $0.isEmpty ? nil : $0 } ?? rexBundleID
-        let focus = variables["WARP_FOCUS_URL"].flatMap { focus in
+        let bundleID = isRex ? RexBlock.appBundleID : variables["__CFBundleIdentifier"].flatMap { $0.isEmpty ? nil : $0 }
+        let focus = isRex ? nil : variables["WARP_FOCUS_URL"].flatMap { focus in
             focus.wholeMatch(of: /warp:\/\/session\/[0-9a-fA-F]{32}/) != nil ? URL(string: focus) : nil
         }
         switch ownership {
@@ -35,19 +35,26 @@ public struct TerminalIdentifiers: Sendable, Equatable {
         }
     }
 
-    /// Rex sets no `__CFBundleIdentifier`, its shells being the Rex server's
-    /// children, not Rex.app's: Rex.app is named by `TERM_PROGRAM`, or by
-    /// `REX_*` alone, all a background session's hooks see (contract §4, §6).
-    private var rexBundleID: String? {
-        variables["TERM_PROGRAM"] == "rex" || variables.keys.contains(where: { $0.hasPrefix("REX_") })
-            ? RexBlock.appBundleID : nil
+    /// The shell runs in Rex. Rex sets `TERM_PROGRAM` but no
+    /// `__CFBundleIdentifier`, its shells being the Rex server's children,
+    /// not Rex.app's; another terminal's bundle or `WARP_*` beside it are
+    /// inherited. A background session's hooks see only `REX_*`, which then
+    /// name Rex.app, but only when nothing else is there (contract §4, §6).
+    private var isRex: Bool {
+        inRexShell || (!variables.isEmpty && variables.keys.allSatisfy { $0.hasPrefix("REX_") })
+    }
+
+    /// `TERM_PROGRAM` is set by the terminal the shell runs in: Rex's
+    /// variables beside another's are left over from a shell around it.
+    private var inRexShell: Bool {
+        variables["TERM_PROGRAM"] == "rex"
     }
 
     /// The session's block, only on this Mac's own server (a Unix socket):
     /// a remote one is not for a menu bar app to reach. The ID must have
     /// Rex's shape, as it goes on the `rex` command line.
     private var rexBlock: RexBlock? {
-        guard let id = variables["REX_BLOCK"], id.wholeMatch(of: /block:[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}/) != nil,
+        guard inRexShell, let id = variables["REX_BLOCK"], id.wholeMatch(of: /block:[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}/) != nil,
               let server = variables["REX_SERVER"], server.hasPrefix("unix:///") else { return nil }
         return RexBlock(id: id, server: server)
     }

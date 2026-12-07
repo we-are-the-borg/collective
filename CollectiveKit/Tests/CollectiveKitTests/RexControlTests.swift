@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import CollectiveKit
 
@@ -79,5 +80,88 @@ private func call(_ method: String, _ input: String) -> [String] {
                 + #""window_id":"window:01a247d2-6a17-76d9-a14a-9c9ff642ce55"},"#
                 + #""client_id":"client:01a23d33-0cf9-7343-b764-0ad739d976df","#
                 + #""session_id":"session:01a247d2-69e9-7631-905c-8679ad02a5f2","timeout_ms":2000}"#))
+    }
+}
+
+// MARK: - Seam: RexControl.show(with:environment:runner:rexAppPID:)
+
+/// Answers each API method with a captured answer or an exit code, and
+/// records the methods in the order they were called.
+private final class FakeRex: CommandRunner, Sendable {
+    private let answers: [String: CommandResult]
+    private let recorded = Mutex<[String]>([])
+    init(_ answers: [String: CommandResult]) { self.answers = answers }
+    var methods: [String] { recorded.withLock { $0 } }
+
+    func run(executable: URL, arguments: [String], environment: [String: String], timeout: Duration) async -> CommandResult {
+        let method = arguments.firstIndex(of: "call").map { arguments[$0 + 1] } ?? ""
+        recorded.withLock { $0.append(method) }
+        return answers[method] ?? CommandResult(exitCode: 127)
+    }
+}
+
+private func succeeded(_ name: String) throws -> CommandResult {
+    CommandResult(exitCode: 0, stdout: String(decoding: try answer(name), as: UTF8.self))
+}
+
+/// Every call answered as Rex 1.0.1 did with Remote Control on.
+private func rexWithRemoteControl() throws -> [String: CommandResult] {
+    [
+        "target.resolve": try succeeded("resolve-resolved"),
+        "session.focus_block": try succeeded("focus"),
+        "client.list": try succeeded("client-list"),
+        "client.perform": try succeeded("perform"),
+    ]
+}
+
+private let command = URL(filePath: "/Applications/Rex Server.app/Contents/MacOS/rex")
+
+@Suite struct RexShowTests {
+    private func show(_ rex: FakeRex, pid: Int32? = rexAppPID) async -> RexShowOutcome {
+        await RexControl(block: block).show(with: command, environment: [:], runner: rex) { pid }
+    }
+
+    @Test func rexAppShowsTheBlocksSessionAndTab() async throws {
+        let rex = FakeRex(try rexWithRemoteControl())
+        #expect(await show(rex) == .shown)
+        #expect(rex.methods == ["target.resolve", "session.focus_block", "client.list", "client.perform"])
+    }
+
+    /// Remote Control off: Rex.app refuses (exit 1).
+    @Test func withoutRemoteControlRexAppDoesNotShowIt() async throws {
+        var answers = try rexWithRemoteControl()
+        answers["client.perform"] = CommandResult(exitCode: 1)
+        #expect(await show(FakeRex(answers)) == .notShown)
+    }
+
+    /// The block was closed (its answer), or the server can't be reached
+    /// (exit 4) or hangs: nothing else is asked.
+    @Test func aClosedBlockOrAGoneServerEndsAtOnce() async throws {
+        var answers = try rexWithRemoteControl()
+        for resolve in [try succeeded("resolve-not-found"), CommandResult(exitCode: 4), CommandResult(exitCode: -1, timedOut: true)] {
+            answers["target.resolve"] = resolve
+            let rex = FakeRex(answers)
+            #expect(await show(rex) == .noBlock)
+            #expect(rex.methods == ["target.resolve"])
+        }
+    }
+
+    /// The server's focus is only for the pane within the tab: Rex.app is
+    /// still asked without it.
+    @Test func aFailedFocusStillAsksRexApp() async throws {
+        var answers = try rexWithRemoteControl()
+        answers["session.focus_block"] = CommandResult(exitCode: 3)
+        #expect(await show(FakeRex(answers)) == .shown)
+    }
+
+    /// Rex.app doesn't run (yet), or isn't one of the server's clients.
+    @Test func withoutRexAppsClientNothingIsAsked() async throws {
+        let notRunning = FakeRex(try rexWithRemoteControl())
+        #expect(await show(notRunning, pid: nil) == .appNotConnected)
+        #expect(!notRunning.methods.contains("client.perform"))
+
+        let otherProcess = FakeRex(try rexWithRemoteControl())
+        #expect(await show(otherProcess, pid: 1) == .appNotConnected)
+        #expect(!otherProcess.methods.contains("client.perform"))
     }
 }

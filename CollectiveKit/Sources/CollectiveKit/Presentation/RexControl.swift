@@ -11,9 +11,20 @@ public struct RexWindow: Sendable, Equatable {
     }
 }
 
+/// How far Rex.app got in showing a block (`RexControl.show`).
+public enum RexShowOutcome: Sendable, Equatable {
+    /// Rex.app shows the block's session and tab.
+    case shown
+    /// The block is closed, or its server can't be reached.
+    case noBlock
+    /// Rex.app doesn't run, or isn't connected to the block's server.
+    case appNotConnected
+    /// Rex.app refused: its Remote Control setting is off.
+    case notShown
+}
+
 /// How Rex.app is asked to show a block: calls of Rex's server API through
-/// its documented `rex api call`, built and read here so the app only runs
-/// them, in this order:
+/// its documented `rex api call`, in this order:
 ///
 /// 1. `resolveArguments`: the block's session and tab (`window(resolving:)`),
 ///    none once the block is closed.
@@ -27,6 +38,9 @@ public struct RexWindow: Sendable, Equatable {
 /// Every call goes to the block's own server, never starts one, and gives
 /// up after two seconds: a step that fails leaves Rex.app as it is.
 public struct RexControl: Sendable {
+    /// The longest a step may take: `rex` gives up after its own two seconds.
+    static let stepTimeout: Duration = .seconds(5)
+
     /// The bundle that holds the `rex` command: Rex's server, not Rex.app.
     public static let commandBundleID = "com.superlogical.rex.server"
     /// The command's path inside that bundle.
@@ -38,19 +52,38 @@ public struct RexControl: Sendable {
         self.block = block
     }
 
-    public var resolveArguments: [String] {
+    /// Runs the steps with `command`, Rex's `rex`. `rexAppPID` is asked once
+    /// the block is found, as Rex.app may only just have been launched.
+    public func show(with command: URL, environment: [String: String], runner: any CommandRunner,
+                     rexAppPID: @Sendable () -> Int32?) async -> RexShowOutcome {
+        func output(_ arguments: [String]) async -> Data? {
+            let result = await runner.run(executable: command, arguments: arguments, environment: environment,
+                                          timeout: Self.stepTimeout)
+            return result.succeeded ? Data(result.stdout.utf8) : nil
+        }
+        guard let resolved = await output(resolveArguments), let window = Self.window(resolving: resolved) else {
+            return .noBlock
+        }
+        // Only the pane within the tab: Rex.app is asked whatever it gives.
+        _ = await output(focusArguments(in: window))
+        guard let pid = rexAppPID(), let clients = await output(clientsArguments),
+              let client = Self.appClient(in: clients, pid: pid) else { return .appNotConnected }
+        return await output(selectArguments(in: window, client: client)) == nil ? .notShown : .shown
+    }
+
+    var resolveArguments: [String] {
         call("target.resolve", Resolve(kinds: ["block"], queries: [block.id], scope: .init(session: block.id)))
     }
 
-    public func focusArguments(in window: RexWindow) -> [String] {
+    func focusArguments(in window: RexWindow) -> [String] {
         call("session.focus_block", FocusBlock(block_id: block.id, session_id: window.sessionID))
     }
 
-    public var clientsArguments: [String] {
+    var clientsArguments: [String] {
         call("client.list", Empty())
     }
 
-    public func selectArguments(in window: RexWindow, client: String) -> [String] {
+    func selectArguments(in window: RexWindow, client: String) -> [String] {
         call("client.perform", Perform(
             action: "session.select", args: .init(session_id: window.sessionID, window_id: window.windowID),
             client_id: client, session_id: window.sessionID, timeout_ms: 2000))
@@ -58,7 +91,7 @@ public struct RexControl: Sendable {
 
     /// The block's session and tab from `target.resolve`'s answer; nil unless
     /// it resolved to a block in a tab.
-    public static func window(resolving output: Data) -> RexWindow? {
+    static func window(resolving output: Data) -> RexWindow? {
         guard let answer = try? JSONDecoder().decode(Resolved.self, from: output),
               let result = answer.results.first, result.status == "resolved",
               let target = result.target, target.kind == "block",
@@ -69,7 +102,7 @@ public struct RexControl: Sendable {
     /// Rex.app's client in `client.list`'s answer: the one that says it is an
     /// app, connected from Rex.app's process. Rex.app's other connection says
     /// nothing about itself and performs no actions.
-    public static func appClient(in output: Data, pid: Int32) -> String? {
+    static func appClient(in output: Data, pid: Int32) -> String? {
         guard let answer = try? JSONDecoder().decode(Clients.self, from: output) else { return nil }
         return answer.clients?.first { client in
             client.info?.kind == "app" && client.principal?.pid == pid && client.connection_state != "lost"
