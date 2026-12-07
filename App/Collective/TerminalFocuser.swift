@@ -15,6 +15,8 @@ enum TerminalFocuser {
             // `.appHandling`'s URL leads to another tab than the session's:
             // it only told which app, so it is never opened.
             activate(bundleID: action.bundleID)
+        case .rexBlock:
+            activate(bundleID: action.bundleID)
         }
     }
 

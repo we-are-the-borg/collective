@@ -82,6 +82,23 @@ private func action(_ events: [AgentEvent], apps: some TerminalApps = installed)
         #expect(en(action.help) == "Show in Warp ⌘↩")
     }
 
+    /// 2.1.337 run 21's `terminal`: Rex's block, Rex.app shows it.
+    @Test func rexSelectsTheSessionsBlock() throws {
+        let url = Bundle.module.resourceURL!.appendingPathComponent("Fixtures/claude-code/2.1.337/21-terminal-env/terminal.json")
+        let terminal = TerminalIdentifiers(try JSONDecoder().decode([String: String].self, from: Data(contentsOf: url)))
+        let rex = TerminalApp(bundleID: "com.superlogical.rex", name: "Rex")
+        let shown = try #require(try action(session("s1", terminal: terminal), apps: FakeTerminalApps(byBundleID: [rex.bundleID: rex])))
+        #expect(shown.target == .rexBlock(RexBlock(
+            id: "block:01a24cc7-c05d-7743-80c7-4b4c96f8bd20",
+            server: "unix:///Users/user/Library/Application%20Support/rex/server.sock")))
+        #expect(shown.bundleID == "com.superlogical.rex")
+        #expect(shown.selectsTab)
+        #expect(en(shown.title) == "Show in Rex")
+        #expect(en(shown.help) == "Show in Rex ⌘↩")
+
+        #expect(try action(session("s1", terminal: terminal)) == nil)
+    }
+
     @Test func anAppOnlyTargetBringsTheAppToTheFront() throws {
         let action = try #require(try action(session("s1", terminal: iTerm)))
         #expect(action.target == .app(bundleID: "com.googlecode.iterm2"))
