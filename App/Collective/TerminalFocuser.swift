@@ -15,8 +15,11 @@ enum TerminalFocuser {
             // `.appHandling`'s URL leads to another tab than the session's:
             // it only told which app, so it is never opened.
             activate(bundleID: action.bundleID)
-        case .rexBlock:
+        case let .rexBlock(block):
+            // Rex.app comes forward first, so a block it can't show still
+            // leaves it in front; then it is asked to show the block.
             activate(bundleID: action.bundleID)
+            RexFocuser.show(block)
         }
     }
 
