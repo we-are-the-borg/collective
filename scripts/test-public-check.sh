@@ -286,13 +286,13 @@ expect_prefix "Tests/Fixtures/run/event.json:3: [fixtures] "
 current="counts per rule and in total"
 before=$failures
 expect_line "paths          12"
-expect_line "private-repo   2"
+expect_line "private-repo   1"
 expect_line "plan-refs      10"
 expect_line "design-ids     16"
 expect_line "addresses      3"
 expect_line "identity       12"
 expect_line "fixtures       4"
-expect_line "total          59"
+expect_line "total          58"
 [[ $failures -eq $before ]] && pass
 
 current="allowed cases do not count"
@@ -361,9 +361,10 @@ expect_absent "LICENSE-icons:"
 expect_absent "vendor/lib/LICENSE:"
 [[ $failures -eq $before ]] && pass
 
-current="plugin refs to the private owner are reported"
+current="refs to the public plugin are allowed, other repos of its owner are not"
 before=$failures
-expect_prefix "src/repo.swift:3: [private-repo] "
+expect_absent "src/repo.swift:3:"
+expect_prefix "src/repo.swift:2: [private-repo] "
 [[ $failures -eq $before ]] && pass
 
 current="German decisions, refs next to slashes and comparisons are reported"
@@ -487,7 +488,7 @@ before=$failures
 run "$CHECK" --summary
 expect_code 1
 expect_absent "src/"
-expect_line "total          59"
+expect_line "total          58"
 [[ $failures -eq $before ]] && pass
 
 # The check is slow enough that the reader has gone before the first write.
@@ -517,9 +518,9 @@ before=$failures
 run "$CHECK" --rule private-repo --rule fixtures
 expect_code 1
 expect_absent "[paths]"
-expect_line "private-repo   2"
+expect_line "private-repo   1"
 expect_line "fixtures       4"
-expect_line "total          6"
+expect_line "total          5"
 [[ $failures -eq $before ]] && pass
 
 # What is left are the committed checker and its allow file, which must
