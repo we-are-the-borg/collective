@@ -13,18 +13,19 @@ public struct TerminalIdentifiers: Sendable, Equatable {
     }
 
     /// Where to bring the terminal to the front: Warp's tab by its focus URL,
-    /// else the app that started the shell. The focus URL is not in Warp's
-    /// documented URI scheme, so only its captured shape counts. A host's
-    /// identifiers name the host's tab, never the session's, so they only
-    /// tell the app.
+    /// Rex's block on this Mac's own server, else the app that started the
+    /// shell. The focus URL is not in Warp's documented URI scheme, so only its
+    /// captured shape counts. A host's identifiers name the host's tab, never
+    /// the session's, so they only tell the app.
     func target(_ ownership: TerminalOwnership) -> TerminalTarget? {
-        let bundleID = variables["__CFBundleIdentifier"].flatMap { $0.isEmpty ? nil : $0 }
-        let focus = variables["WARP_FOCUS_URL"].flatMap { focus in
+        let bundleID = isRex ? RexBlock.appBundleID : variables["__CFBundleIdentifier"].flatMap { $0.isEmpty ? nil : $0 }
+        let focus = isRex ? nil : variables["WARP_FOCUS_URL"].flatMap { focus in
             focus.wholeMatch(of: /warp:\/\/session\/[0-9a-fA-F]{32}/) != nil ? URL(string: focus) : nil
         }
         switch ownership {
         case .session:
             if let focus { return .url(focus, bundleID: bundleID) }
+            if let rexBlock { return .rexBlock(rexBlock) }
             return bundleID.map { .app(bundleID: $0) }
         case .host:
             if let bundleID { return .app(bundleID: bundleID) }
@@ -32,6 +33,30 @@ public struct TerminalIdentifiers: Sendable, Equatable {
         case .unusable:
             return nil
         }
+    }
+
+    /// The shell runs in Rex. Rex sets `TERM_PROGRAM` but no
+    /// `__CFBundleIdentifier`, its shells being the Rex server's children,
+    /// not Rex.app's; another terminal's bundle or `WARP_*` beside it are
+    /// inherited. A background session's hooks see only `REX_*`, which then
+    /// name Rex.app, but only when nothing else is there (contract §4, §6).
+    private var isRex: Bool {
+        inRexShell || (!variables.isEmpty && variables.keys.allSatisfy { $0.hasPrefix("REX_") })
+    }
+
+    /// `TERM_PROGRAM` is set by the terminal the shell runs in: Rex's
+    /// variables beside another's are left over from a shell around it.
+    private var inRexShell: Bool {
+        variables["TERM_PROGRAM"] == "rex"
+    }
+
+    /// The session's block, only on this Mac's own server (a Unix socket):
+    /// a remote one is not for a menu bar app to reach. The ID must have
+    /// Rex's shape, as it goes on the `rex` command line.
+    private var rexBlock: RexBlock? {
+        guard inRexShell, let id = variables["REX_BLOCK"], id.wholeMatch(of: /block:[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}/) != nil,
+              let server = variables["REX_SERVER"], server.hasPrefix("unix:///") else { return nil }
+        return RexBlock(id: id, server: server)
     }
 }
 
@@ -58,4 +83,23 @@ public enum TerminalTarget: Sendable, Equatable {
     /// Only the app that handles this URL is known: bring it to the front,
     /// but never open the URL, which leads to another tab than the session's.
     case appHandling(URL)
+    /// A block (pane) of Rex: Rex.app comes to the front and shows it.
+    case rexBlock(RexBlock)
+}
+
+/// A Rex block, by its permanent ID, on the server that runs it.
+public struct RexBlock: Sendable, Equatable {
+    /// Rex.app, the client that shows the block.
+    public static let appBundleID = "com.superlogical.rex"
+
+    /// `block:<uuid>`, from `REX_BLOCK`.
+    public let id: String
+    /// The server's address from `REX_SERVER`: `unix://` and the
+    /// percent-encoded path of its socket.
+    public let server: String
+
+    public init(id: String, server: String) {
+        self.id = id
+        self.server = server
+    }
 }

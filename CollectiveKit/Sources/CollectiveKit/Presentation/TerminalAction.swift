@@ -47,6 +47,7 @@ public struct TerminalAction: Sendable, Equatable {
         case let .url(url, nil): apps.app(opening: url)
         case let .app(bundleID): apps.app(bundleID: bundleID)
         case let .appHandling(url): apps.app(opening: url)
+        case .rexBlock: apps.app(bundleID: RexBlock.appBundleID)
         }
         guard let app else { return nil }
         self.target = target
@@ -56,7 +57,10 @@ public struct TerminalAction: Sendable, Equatable {
 
     /// Whether the session's own tab comes forward, not only its app.
     public var selectsTab: Bool {
-        if case .url = target { true } else { false }
+        switch target {
+        case .url, .rexBlock: true
+        case .app, .appHandling: false
+        }
     }
 
     /// The jump button's VoiceOver label, the menu's text.

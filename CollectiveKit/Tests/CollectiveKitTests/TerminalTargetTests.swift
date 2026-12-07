@@ -36,6 +36,16 @@ private enum TerminalFixtures {
         try terminal(fixtures.appendingPathComponent("2.1.317/21-terminal-env/terminal.json"))
     }
 
+    /// Run 21 of 2.1.337's `terminal`: an interactive session in a Rex pane.
+    static func rexPane() throws -> [String: String] {
+        try terminal(fixtures.appendingPathComponent("2.1.337/21-terminal-env/terminal.json"))
+    }
+
+    /// Run 22 of 2.1.337's `terminal`: `claude --bg`, its daemon started from a Rex pane.
+    static func rexDaemon() throws -> [String: String] {
+        try terminal(fixtures.appendingPathComponent("2.1.337/22-background-terminal-env/terminal.json"))
+    }
+
     static func terminal(_ url: URL) throws -> [String: String] {
         try JSONDecoder().decode([String: String].self, from: Data(contentsOf: url))
     }
@@ -431,6 +441,92 @@ private func card(_ key: SessionKey, in state: CollectiveState) throws -> Sessio
         #expect(try backgroundSession(terminal: terminal).terminalTarget == nil)
     }
 
+    // MARK: Rex
+
+    private static let rexBlock = RexBlock(
+        id: "block:01a24cc7-c05d-7743-80c7-4b4c96f8bd20",
+        server: "unix:///Users/user/Library/Application%20Support/rex/server.sock")
+
+    /// No interactive spool with Rex's `terminal` was captured: run 17's real
+    /// payloads and status file with 2.1.337 run 21's real Rex `terminal`.
+    private func interactiveTarget(terminal: [String: String]) throws -> TerminalTarget? {
+        var state = CollectiveState()
+        try interactiveHooks(terminal: terminal).forEach { state.apply($0) }
+        state.apply(try interactiveReport())
+        return state.sessions[TerminalFixtures.Interactive.first]?.terminalTarget
+    }
+
+    @Test func anInteractiveSessionInRexTargetsItsBlock() throws {
+        #expect(try interactiveTarget(terminal: try TerminalFixtures.rexPane()) == .rexBlock(Self.rexBlock))
+    }
+
+    /// Before subspace copied `REX_*`, Rex named itself only by
+    /// `TERM_PROGRAM`, and it sets no `__CFBundleIdentifier` (contract §4).
+    @Test func rexWithoutItsBlockTargetsTheApp() throws {
+        let program = try TerminalFixtures.rexPane().filter { $0.key.hasPrefix("TERM_PROGRAM") }
+        #expect(try interactiveTarget(terminal: program) == .app(bundleID: "com.superlogical.rex"))
+    }
+
+    /// The block is selected only on this Mac's own server, by an ID of
+    /// Rex's shape; otherwise Rex.app is what is left.
+    @Test(arguments: [
+        ("REX_SERVER", "ssh://build.example.com"), ("REX_SERVER", "https://build.example.ts.net"), ("REX_SERVER", ""),
+        ("REX_BLOCK", "block:01a24cc7"), ("REX_BLOCK", "--help"), ("REX_BLOCK", ""),
+    ])
+    func rexOffTheLocalServerOrWithAMalformedBlockTargetsTheApp(name: String, value: String) throws {
+        var terminal = try TerminalFixtures.rexPane()
+        terminal[name] = value
+        #expect(try interactiveTarget(terminal: terminal) == .app(bundleID: "com.superlogical.rex"))
+    }
+
+    /// `TERM_PROGRAM` is set by the terminal the shell runs in, while
+    /// `__CFBundleIdentifier` and `WARP_*` may be inherited, e.g. by a Rex
+    /// server started from another terminal: Rex says it is Rex.
+    @Test func inRexTheInheritedIdentifiersOfAnotherTerminalDontCount() throws {
+        let inherited = try TerminalFixtures.warpTab().merging(try TerminalFixtures.rexPane()) { _, rex in rex }
+        #expect(inherited["__CFBundleIdentifier"] == "dev.warp.Warp-Stable")
+        #expect(try interactiveTarget(terminal: inherited) == .rexBlock(Self.rexBlock))
+
+        var appOnly = inherited
+        appOnly["REX_BLOCK"] = nil
+        #expect(try interactiveTarget(terminal: appOnly) == .app(bundleID: "com.superlogical.rex"))
+    }
+
+    /// Another terminal around a Rex shell's environment, as when tmux
+    /// started in Rex is attached from iTerm: the block is not that
+    /// terminal's, and neither is Rex.app.
+    @Test func anotherTerminalWithRexsVariablesIsThatTerminal() throws {
+        var terminal = try TerminalFixtures.rexPane()
+        terminal["TERM_PROGRAM"] = "tmux"
+        #expect(try interactiveTarget(terminal: terminal) == nil)
+
+        terminal["__CFBundleIdentifier"] = "com.googlecode.iterm2"
+        #expect(try interactiveTarget(terminal: terminal) == .app(bundleID: "com.googlecode.iterm2"))
+
+        let warp = try TerminalFixtures.rexPane().merging(try TerminalFixtures.warpTab()) { _, warp in warp }
+        #expect(try interactiveTarget(terminal: warp) == .url(warpTab, bundleID: "dev.warp.Warp-Stable"))
+    }
+
+    /// No background spool with Rex's `terminal` was captured: run 22's real
+    /// payloads and status file (2.1.318) with 2.1.337 run 22's real
+    /// `terminal`, only `REX_*`. The block is the daemon's, so only Rex.app
+    /// comes forward (contract §6).
+    @Test(arguments: [false, true])
+    func aBackgroundSessionFromRexTargetsTheApp(statusFirst: Bool) throws {
+        let session = try backgroundSession(terminal: try TerminalFixtures.rexDaemon(), statusFirst: statusFirst)
+        #expect(session.terminalTarget == .app(bundleID: "com.superlogical.rex"))
+    }
+
+    /// Rex.app is named by `REX_*` only when nothing else is there (contract
+    /// §6): run 22's daemon in a Warp tab (2.1.318) with 2.1.337 run 22's
+    /// `REX_*` added still names Warp, by the URL it must never open.
+    @Test func aBackgroundSessionWithWarpsAndRexsVariablesNamesWarp() throws {
+        let warp = try TerminalFixtures.terminal(TerminalFixtures.Background.folder.appendingPathComponent("terminal.json"))
+        let both = warp.merging(try TerminalFixtures.rexDaemon()) { warp, _ in warp }
+        #expect(try backgroundSession(terminal: both).terminalTarget
+            == .appHandling(URL(string: "warp://session/1b10f2936c54494a955cc11fd5ab3b22")!))
+    }
+
     /// The file is gone (`/exit`), the session not yet ended.
     @Test func aWithdrawnReportRemovesTheTarget() throws {
         var state = CollectiveState()
@@ -457,6 +553,15 @@ private func card(_ key: SessionKey, in state: CollectiveState) throws -> Sessio
     @Test func aCodexSessionTargetsTheApp() throws {
         let state = try codexState(terminal: try TerminalFixtures.warpTab())
         #expect(state.sessions[codexSession]?.terminalTarget == .app(bundleID: "dev.warp.Warp-Stable"))
+    }
+
+    /// No Codex capture in Rex: 2.1.337's Rex terminals, the pane's and the
+    /// daemon's. Never the block, which may be another session's (contract §6).
+    @Test func aCodexSessionInRexTargetsOnlyTheApp() throws {
+        for terminal in [try TerminalFixtures.rexPane(), try TerminalFixtures.rexDaemon()] {
+            let state = try codexState(terminal: terminal)
+            #expect(state.sessions[codexSession]?.terminalTarget == .app(bundleID: "com.superlogical.rex"))
+        }
     }
 
     /// Run 22's terminal, only Warp's variables: named by the URL it must never open.
