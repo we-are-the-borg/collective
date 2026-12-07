@@ -127,6 +127,12 @@ By default, The Collective reads events from:
 ~/.claude/plugins/data/subspace-subspace
 ```
 
+### Why does "Show in Rex" bring Rex to the front but not the session's tab?
+
+For a session in a [Rex](https://www.superlogical.com/rex/docs) pane, The Collective asks Rex to show that session and its tab. Rex only accepts such requests from other apps when **Remote Control** is on. Open Rex › Settings › General and turn it on.
+
+Without it, Rex comes to the front but stays on the session it was showing. For Claude Code background sessions (`claude --bg`), Codex sessions and sessions on a remote Rex server, Rex only comes to the front, with or without Remote Control.
+
 ## Development
 
 Build the app and run the package tests from the repository root:
