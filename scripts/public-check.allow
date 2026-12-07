@@ -17,6 +17,7 @@ paths text ^([^A-Za-z0-9._-]|\\[nrt])?\\*/home\\*/user$  # the scrubbed Linux ho
 
 # private-repo
 private-repo text ^de\.grml[i]n\.Collective(\.[A-Za-z0-9.-]+)?$  # the bundle id stays, so that existing installs keep their settings and notification permissions; so do ids derived from it
+private-repo text ^[^A-Za-z0-9]?(grml[i]n|/grml[i]n:[a-z-]+|grml[i]n@grml[i]n|(https://github\.com/)?grml[i]n/agent-skills)$  # the public Claude Code plugin the maintainer tooling in .claude/ belongs to: its name, its skills, its install name and its public repo; any other repo of that owner is still reported
 
 # plan-refs
 plan-refs text ^[^A-Za-z0-9]?(we-are-the-borg/|wtb/)subspace#[1-9]  # issues of the public subspace repo keep their numbers (a bare subspace#n may mean an old private repo)
